@@ -309,6 +309,7 @@
 <body>
   <div class="container">
     <header>
+      <a href="./">← Dice Playground</a>
       <h1>🧊 CSS3Dサイコロシミュレーター</h1>
       <p class="lead">CSS3Dによる軽量な擬似3D表現。演出と外観を細部までチューニングできます。</p>
     </header>
@@ -697,7 +698,12 @@
     });
   }
 
+  let generation = 0;
   function initBoard() {
+    state.diceElements.forEach(die => die.cube.getAnimations?.().forEach(a => a.cancel()));
+    generation++;
+    state.isRolling = false;
+    rollBtn.disabled = false;
     diceBoard.innerHTML = '';
     state.diceElements = [];
     resultsEl.style.display = 'none';
@@ -748,111 +754,45 @@
     });
   }
 
-  function roll3DValueFirst() {
-    const values = getTargetValues();
-    const useSnap = state.stop3d === 'snap';
-    let remaining = state.diceElements.length;
-    let total = 0;
-
-    state.diceElements.forEach((die, idx) => {
-      const cube = die.cube;
-      cube.style.transition = 'none';
-      const v = values[idx];
-      const base = ORIENT_3D[v];
-      cube.style.transform = `rotateX(${base.x}deg) rotateY(${base.y}deg) rotateZ(${base.z}deg)`;
-      void cube.offsetWidth;
-
-      total += v;
-      const spins = state.spinCount;
-      const rx = base.x + spins * 360 + (Math.random() * 10 - 5);
-      const ry = base.y + spins * 360 + (Math.random() * 10 - 5);
-      const rz = useSnap ? 0 : (Math.random() * 20 - 10);
-
-      cube.style.transition = `transform ${state.duration}s cubic-bezier(.25,1,.3,1)`;
-      cube.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg)`;
-
-      const onEnd = () => {
-        cube.removeEventListener('transitionend', onEnd);
-        if (useSnap) {
-          cube.style.transition = 'none';
-          cube.style.transform = `rotateX(${base.x}deg) rotateY(${base.y}deg) rotateZ(0deg)`;
-        }
-        die.faces.forEach(faceObj => {
-          renderFace(faceObj, Number(faceObj.face.dataset.value));
-        });
-        remaining--;
-        if (remaining === 0) {
-          showResults(values, total);
-          state.isRolling = false;
-          rollBtn.disabled = false;
-        }
-      };
-      cube.addEventListener('transitionend', onEnd);
-
-      die.faces.forEach(faceObj => {
-        if (Number(faceObj.face.dataset.value) === v) {
-          renderFace(faceObj, v);
-        }
-      });
-    });
-  }
-
-  function roll3DVisualFirst() {
-    const values = getTargetValues();
-    let remaining = state.diceElements.length;
-    let total = 0;
-
-    state.diceElements.forEach((die, idx) => {
-      const cube = die.cube;
-      const v = values[idx];
-      total += v;
-      const base = ORIENT_3D[v];
-      cube.style.transition = 'none';
-      cube.style.transform = `rotateX(${base.x}deg) rotateY(${base.y}deg) rotateZ(${base.z}deg)`;
-      void cube.offsetWidth;
-      const spins = state.spinCount;
-      const rx = base.x + spins * 360 + (Math.random() * 20 - 10);
-      const ry = base.y + spins * 360 + (Math.random() * 20 - 10);
-      const rz = Math.random() * 180 - 90;
-
-      cube.style.transition = `transform ${state.duration}s cubic-bezier(.2,.7,.2,1)`;
-      cube.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg)`;
-
-      const onEnd = () => {
-        cube.removeEventListener('transitionend', onEnd);
-        remaining--;
-        if (remaining === 0) {
-          showResults(values, total);
-          state.isRolling = false;
-          rollBtn.disabled = false;
-        }
-      };
-      cube.addEventListener('transitionend', onEnd);
-
-      die.faces.forEach(faceObj => {
-        if (Number(faceObj.face.dataset.value) === v) {
-          renderFace(faceObj, v);
-        }
-      });
-    });
-  }
-
-  function executeRoll() {
+  // Changing the count or resetting discards the previous generation.
+  // A cancelled animation must not publish a result for a different board.
+  async function executeRoll() {
     if (state.isRolling) return;
     state.isRolling = true;
     rollBtn.disabled = true;
-
-    if (state.algorithm === 'value-first') {
-      roll3DValueFirst();
-    } else {
-      roll3DVisualFirst();
+    resultsEl.style.display = 'none';
+    const current = generation;
+    const values = getTargetValues();
+    const visual = state.algorithm === 'visual-first';
+    const snap = state.stop3d === 'snap';
+    const spins = 360 * state.spinCount;
+    const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : state.duration * 1000;
+    const orientation = (x,y,z) => `rotateX(${x}deg) rotateY(${y}deg) rotateZ(${z}deg)`;
+    try {
+      await Promise.all(state.diceElements.map(async ({cube}, i) => {
+        const base = ORIENT_3D[values[i]];
+        const start = cube.style.transform;
+        const wobble = () => snap ? 0 : (Math.random() - 0.5) * 10;
+        const x = base.x + wobble(), y = base.y + wobble(), z = wobble() * 2;
+        cube.style.transform = orientation(x,y,z);
+        if (!duration || !cube.animate) return;
+        const frames = [{transform:start}];
+        if (visual) frames.push({transform:orientation(spins/2,spins/2,165),offset:0.46});
+        frames.push({transform:orientation(x+spins,y+spins,z+(visual ? 360 : 0))});
+        const animation = cube.animate(frames,{duration,easing:visual ? 'ease-in-out' : 'cubic-bezier(.25,1,.3,1)'});
+        try { await animation.finished; } catch { /* reset or transition cancelled */ }
+      }));
+      if (generation === current) showResults(values,values.reduce((a,b)=>a+b,0));
+    } finally {
+      if (generation === current) {
+        state.isRolling = false;
+        rollBtn.disabled = false;
+      }
     }
   }
 
   rollBtn.addEventListener('click', executeRoll);
   resetBtn.addEventListener('click', () => {
-    state.isRolling = false;
-    rollBtn.disabled = false;
     initBoard();
   });
 
@@ -950,7 +890,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') {
+    if (e.code === 'Space' && !e.repeat && !e.isComposing && !e.target.closest('input,textarea,select,button,a')) {
       e.preventDefault();
       executeRoll();
     }

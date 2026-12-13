@@ -281,6 +281,7 @@
 <body>
   <div class="container">
     <header>
+      <a href="./">← Dice Playground</a>
       <h1>🎲 2Dサイコロシミュレーター</h1>
       <p class="lead">フラットな2D描画を自由にカスタマイズ。色や角、表示方法をお好みに合わせて調整できます。</p>
     </header>
@@ -513,7 +514,11 @@
     return die;
   }
 
+  let generation = 0;
   function initBoard() {
+    generation++;
+    state.isRolling = false;
+    rollBtn.disabled = false;
     diceBoard.innerHTML = '';
     state.diceElements = [];
     resultsEl.style.display = 'none';
@@ -563,12 +568,15 @@
     state.isRolling = true;
     rollBtn.disabled = true;
 
+    const current = generation;
+    resultsEl.style.display = 'none';
     const dice = state.diceElements;
     const values = getTargetValues();
 
     dice.forEach(die => die.classList.add('rolling-2d'));
 
     setTimeout(() => {
+      if (current !== generation) return;
       let total = 0;
       dice.forEach((die, index) => {
         const value = values[index];
@@ -585,8 +593,6 @@
 
   rollBtn.addEventListener('click', roll2D);
   resetBtn.addEventListener('click', () => {
-    state.isRolling = false;
-    rollBtn.disabled = false;
     initBoard();
   });
 
@@ -645,7 +651,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') {
+    if (e.code === 'Space' && !e.repeat && !e.isComposing && !e.target.closest('input,textarea,select,button,a')) {
       e.preventDefault();
       roll2D();
     }
